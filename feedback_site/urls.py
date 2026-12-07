@@ -45,6 +45,7 @@ urlpatterns = [
     path('escape/play/', views.escape_play, name='escape_play'),
     path('escape/teacher/', views.escape_teacher, name='escape_teacher'),
     path('escape/teacher/cleanup/', views.escape_cleanup, name='escape_cleanup'),
+    path('escape/teacher/bank/', views.escape_bank_view, name='escape_bank'),
     # ── 연구 설문(사전·사후) ──
     path('survey/', survey.survey_start, name='survey_start'),
     path('survey/teacher/', survey.survey_teacher, name='survey_teacher'),

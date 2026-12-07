@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>매일방탈출 - 문제 은행</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    pre.code { background:#f6f7f9; border:1px solid #e3e6ea; border-radius:6px; padding:8px 10px; font-size:13px; margin-bottom:6px; }
+    .choice { white-space: pre-line; }
+  </style>
+</head>
+<body class="bg-light">
+<div class="container py-4" style="max-width:860px">
+
+  <div class="mb-3">
+    <a href="/escape/teacher/" class="btn btn-outline-secondary btn-sm">← 방탈출 순위</a>
+  </div>
+
+  <h4 class="fw-bold mb-1">📚 매일방탈출 문제 은행 ({{ total }}문제)</h4>
+  <p class="small text-muted mb-3">
+    학생은 도전할 때마다 서로 다른 단원에서 3문제를 무작위로 받고, 보기 순서는 매번 섞입니다.
+    정답은 <span class="text-success fw-bold">초록색</span>입니다. 문제를 고치거나 더하려면
+    <code>feedback/escape_bank.py</code>를 바꾸면 됩니다.
+  </p>
+
+  <div class="mb-3">
+    {% for unit, items in groups %}
+    <a href="#u{{ forloop.counter }}" class="badge bg-white text-dark border text-decoration-none me-1 mb-1">{{ unit }} {{ items|length }}</a>
+    {% endfor %}
+  </div>
+
+  {% for unit, items in groups %}
+  <h5 class="fw-bold mt-4" id="u{{ forloop.counter }}">{{ forloop.counter }}. {{ unit }}</h5>
+  {% for q in items %}
+  <div class="card shadow-sm mb-2">
+    <div class="card-body py-2 small">
+      <div class="mb-1"><span class="text-muted">{{ q.id }}</span> · <b>[{{ q.topic }}]</b> {{ q.q }}</div>
+      {% if q.code %}<pre class="code">{{ q.code }}</pre>{% endif %}
+      <ol class="mb-1">
+        {% for c in q.choices %}
+        <li class="choice{% if forloop.counter0 == q.answer %} text-success fw-bold{% endif %}">{{ c }}</li>
+        {% endfor %}
+      </ol>
+      <div class="text-muted">힌트: {{ q.hint }}</div>
+    </div>
+  </div>
+  {% endfor %}
+  {% endfor %}
+
+</div>
+</body>
+</html>

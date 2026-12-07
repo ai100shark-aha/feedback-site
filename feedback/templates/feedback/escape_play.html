@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>매일방탈출 - 문제 {{ qidx|add:1 }}</title>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    .q-code { background:#1e1e2e; color:#e6e6e6; border-radius:6px; padding:10px 12px;
+              font-family: Consolas, "D2Coding", monospace; font-size:15px; white-space:pre; overflow-x:auto; }
+    .choice-text { white-space: pre-line; }
+  </style>
 </head>
 <body class="bg-dark">
 <div class="container py-4" style="max-width:480px">
@@ -21,6 +26,7 @@
   <div class="card shadow-sm mb-3" style="border-left:4px solid #dc3545">
     <div class="card-body">
       <div class="fs-5 fw-bold mb-3">{{ q.q }}</div>
+      {% if q.code %}<pre class="q-code mb-3">{{ q.code }}</pre>{% endif %}
 
       <form method="POST">
         {% csrf_token %}
@@ -29,7 +35,7 @@
         <div class="form-check mb-2">
           <input class="form-check-input" type="radio" name="choice" value="{{ forloop.counter0 }}"
                  id="c{{ forloop.counter0 }}" required>
-          <label class="form-check-label" for="c{{ forloop.counter0 }}">{{ choice }}</label>
+          <label class="form-check-label choice-text" for="c{{ forloop.counter0 }}">{{ choice }}</label>
         </div>
         {% endfor %}
         <button type="submit" class="btn btn-danger w-100 mt-2">정답 제출</button>
