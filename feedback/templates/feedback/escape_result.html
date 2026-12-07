@@ -10,12 +10,20 @@
 <div class="container py-4 text-center" style="max-width:420px">
 
   {% if already %}
-  <h1 class="h5 fw-bold mb-3">✅ 오늘은 이미 탈출했어요!</h1>
-  <p class="text-muted small">같은 날에는 한 번만 참여할 수 있어요.</p>
+  <h1 class="h5 fw-bold mb-3">✅ 오늘 도전 {{ limit }}번을 모두 했어요!</h1>
+  <p class="text-muted small">{{ student_name }}님, 내일 다시 도전하세요.</p>
+  {% if best is not None %}
+  <div class="card shadow-sm mb-3"><div class="card-body">
+    <div class="text-muted small">오늘 최고 기록 (순위에 반영)</div>
+    <div class="fs-2 fw-bold text-danger">{{ best }}초</div>
+  </div></div>
+  {% endif %}
   {% else %}
   <h1 class="h4 fw-bold mb-1">🎉 탈출 성공!</h1>
-  <p class="text-muted small mb-3">{{ result.student_name }}님, 수고했어요!</p>
+  <p class="text-muted small mb-3">{{ result.student_name }}님, 수고했어요! · 오늘 {{ tries }}번째 도전</p>
   {% endif %}
+
+  {% if result %}
 
   <div class="card shadow-sm mb-3">
     <div class="card-body">
@@ -35,10 +43,18 @@
       </div>
       <div class="text-muted small mt-2">총 페널티 +{{ result.penalty }}초</div>
       <hr>
-      <div class="text-muted small">최종시간 (순위 기준)</div>
+      <div class="text-muted small">이번 최종시간</div>
       <div class="fs-2 fw-bold text-danger">{{ result.final }}초</div>
+      {% if is_best %}<div class="small fw-bold text-success">오늘 최고 기록!</div>{% endif %}
     </div>
   </div>
+
+  <div class="small mb-3">
+    오늘 최고 기록 <b>{{ best }}초</b> (순위에 반영)<br>
+    {% if left %}남은 도전 <b>{{ left }}번</b> — 새 문제로 다시 도전할 수 있어요.{% else %}오늘 도전은 모두 끝났어요. 내일 다시 만나요!{% endif %}
+  </div>
+  {% if left %}<a href="/escape/" class="btn btn-danger btn-sm mb-2 w-100">🔁 다시 도전하기</a><br>{% endif %}
+  {% endif %}
 
   <a href="/" class="btn btn-outline-secondary btn-sm">← 메인으로</a>
 

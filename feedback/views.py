@@ -3583,6 +3583,52 @@ def _escape_log(row):
 
 
 _ESCAPE_AWARD_MIN_DAYS = 10   # 이달의 시상 대상: 이번 달 이만큼 이상(날 수) 참여한 학생만
+_ESCAPE_DAILY_LIMIT = 5       # 하루 도전 가능 횟수(순위에는 그날 가장 좋은 기록 하나만 반영)
+_ESCAPE_MODE_BANK = '문제은행'
+_ESCAPE_STARTS = defaultdict(int)   # (학번, 날짜) → 이 서버 프로세스에서 시작한 횟수(시트 기록 지연 대비)
+_ESCAPE_STARTS_LOCK = threading.Lock()
+
+
+def _escape_pick_bank(exclude_ids=(), n=3):
+    """문제 은행에서 서로 다른 단원의 문제 n개를 무작위로 골라, 보기 순서도 섞어서 반환.
+    exclude_ids(그날 이미 푼 문제)는 가능하면 빼고, 남은 문제가 모자라면 다시 쓴다."""
+    import random
+    from .escape_bank import BANK
+    pool = [q for q in BANK if q['id'] not in set(exclude_ids)]
+    if len({q['unit'] for q in pool}) < n:
+        pool = list(BANK)
+    units = random.sample(sorted({q['unit'] for q in pool}), n)
+    picked = [random.choice([q for q in pool if q['unit'] == u]) for u in units]
+    out = []
+    for q in picked:
+        order = list(range(4))
+        random.shuffle(order)
+        out.append({
+            'id': q['id'], 'unit': q['unit'], 'topic': q['topic'], 'q': q['q'],
+            'code': q.get('code', ''),
+            'choices': [q['choices'][i] for i in order],
+            'answer': order.index(q['answer']),
+            'hint': q['hint'],
+        })
+    return out
+
+
+def _escape_bank_set_id(questions):
+    """방탈출 시트 K열(세트ID)에 남길 값: 'BANK:문항id,문항id,문항id'."""
+    return 'BANK:' + ','.join(q.get('id', '') for q in questions)
+
+
+def _escape_today_status(rows, student_id, today):
+    """오늘 이 학생의 도전 횟수, 기록(최종시간) 목록, 오늘 이미 푼 문제 id."""
+    mine = [r for r in (rows or []) if r['student_id'] == student_id and r['date'] == today]
+    seen = set()
+    for r in mine:
+        sid = r.get('set_id', '')
+        if sid.startswith('BANK:'):
+            seen.update(x for x in sid[5:].split(',') if x)
+    with _ESCAPE_STARTS_LOCK:
+        started = _ESCAPE_STARTS[(student_id, today)]
+    return max(len(mine), started), [r['final'] for r in mine], seen
 _ESCAPE_CLASSES = ['1반', '2반', '3반', '4반', '5반']   # 매일방탈출 참여·집계 대상(정보 수업 반)
 _KST_OFFSET = timedelta(hours=9)
 
@@ -3622,6 +3668,7 @@ def _escape_rows():
                         'student_name': r[4].strip(), 'class_name': r[5],
                         'duration': float(r[6]), 'hints': int(r[7]),
                         'penalty': float(r[8]), 'final': float(r[9]),
+                        'set_id': r[10].strip() if len(r) > 10 else '',
                     })
                 except ValueError:
                     continue
@@ -3672,12 +3719,15 @@ def escape_start(request):
 
         if not error:
             today = _kst_today_str()
-            done = next((r for r in (rows or [])
-                         if r['student_id'] == student_id and r['date'] == today), None)
-            if done:
+            tries, finals, seen_ids = _escape_today_status(rows, student_id, today)
+            if tries >= _ESCAPE_DAILY_LIMIT:
                 return render(request, 'feedback/escape_result.html', {
-                    'already': True, 'result': done,
+                    'already': True, 'limit': _ESCAPE_DAILY_LIMIT, 'tries': tries,
+                    'best': min(finals) if finals else None,
+                    'student_name': student_name,
                 })
+            with _ESCAPE_STARTS_LOCK:
+                _ESCAPE_STARTS[(student_id, today)] = tries + 1
 
             class_name = _class_from_student_id(student_id)
             request.session['escape_student'] = {
@@ -3685,12 +3735,13 @@ def escape_start(request):
                 'student_name': student_name,
                 'class_name': class_name,
             }
-            # 그 반의 '오늘의 방탈출' 3문제를 세션에 그대로 스냅샷으로 저장.
-            # (진행 중에 캐시가 새로 생성되더라도 이미 시작한 학생의 문제는 바뀌지 않도록)
-            daily = _escape_get_daily_set(class_name)
-            request.session['escape_questions'] = daily['questions']
-            request.session['escape_set_id'] = daily['set_id']
-            request.session['escape_mode'] = daily['mode']
+            # 문제 은행에서 서로 다른 단원 3문제를 무작위로(오늘 이미 푼 문제는 빼고), 보기 순서도 섞어서
+            questions = _escape_pick_bank(exclude_ids=seen_ids)
+            request.session['escape_questions'] = questions
+            request.session['escape_set_id'] = _escape_bank_set_id(questions)
+            request.session['escape_mode'] = _ESCAPE_MODE_BANK
+            request.session['escape_try_no'] = tries + 1
+            request.session['escape_prev_finals'] = finals
             request.session['escape_wrong_by_q'] = [0, 0, 0]
             request.session['escape_wrong_picks'] = []   # [[문항번호, 고른보기번호], ...] (1부터)
             request.session['escape_start_at'] = datetime.now().isoformat()
@@ -3796,28 +3847,32 @@ def _escape_finish(request):
         _kst_now().strftime('%Y-%m-%d %H:%M:%S'),
     ])
 
+    try_no = request.session.get('escape_try_no', 1)
+    prev = request.session.get('escape_prev_finals') or []
+    best = min(prev + [result['final']])
     for k in ('escape_student', 'escape_questions', 'escape_start_at',
               'escape_q', 'escape_hints', 'escape_hint_seen', 'escape_wrong',
-              'escape_set_id', 'escape_mode', 'escape_wrong_by_q', 'escape_wrong_picks'):
+              'escape_set_id', 'escape_mode', 'escape_wrong_by_q', 'escape_wrong_picks',
+              'escape_try_no', 'escape_prev_finals'):
         request.session.pop(k, None)
 
     return render(request, 'feedback/escape_result.html', {
         'already': False, 'result': result,
+        'tries': try_no, 'limit': _ESCAPE_DAILY_LIMIT,
+        'left': max(0, _ESCAPE_DAILY_LIMIT - try_no),
+        'best': round(best, 1), 'is_best': result['final'] <= best,
     })
 
 
 def _escape_dedupe_daily(rows):
-    """같은 학생이 같은 날(한국 날짜) 여러 번 기록된 경우 첫 기록 하나만 남김.
-    (창을 두 개 열고 동시에 시작하거나, 시트 읽기가 잠깐 실패하면 하루에 두 번 기록될 수 있음)"""
-    seen = set()
-    out = []
-    for r in sorted(rows, key=lambda x: (x['stamp'] or datetime.min)):
+    """학생별·날짜별(한국 날짜)로 그날 가장 좋은 기록(최종시간이 가장 짧은 것) 하나만 남김.
+    하루 최대 _ESCAPE_DAILY_LIMIT번 도전할 수 있지만 순위·참여일에는 하루 한 기록만 반영한다."""
+    best = {}
+    for r in rows:
         k = (r['student_id'], r['date'])
-        if k in seen:
-            continue
-        seen.add(k)
-        out.append(r)
-    return out
+        if k not in best or r['final'] < best[k]['final']:
+            best[k] = r
+    return sorted(best.values(), key=lambda x: (x['stamp'] or datetime.min))
 
 
 def _escape_student_label(items):
@@ -3943,6 +3998,15 @@ def escape_cleanup(request):
     return redirect('/escape/teacher/?' + urlencode({'clean_msg': msg}))
 
 
+def escape_bank_view(request):
+    """교사용: 문제 은행 전체 목록(단원별, 정답 표시)."""
+    if not request.session.get('teacher_auth'):
+        return redirect('teacher_dashboard')
+    from .escape_bank import BANK, UNITS
+    groups = [(u, [q for q in BANK if q['unit'] == u]) for u in UNITS]
+    return render(request, 'feedback/escape_bank.html', {'groups': groups, 'total': len(BANK)})
+
+
 _ESCAPE_PERIOD_LABELS = {'weekly': '이번 주', 'monthly': '이번 달', 'semester': '학기 전체(누적)'}
 
 
@@ -3961,7 +4025,12 @@ def escape_teacher(request):
         period = 'weekly'
     period_rows = _escape_period_rows(rows, period, today)
 
-    personal_rank = _escape_rank(period_rows, lambda r: r['student_id'])
+    rank_class = request.GET.get('rank_class', '').strip()
+    if rank_class not in _ESCAPE_CLASSES:
+        rank_class = ''
+    personal_rows = [r for r in period_rows
+                     if not rank_class or _class_from_student_id(r['student_id']) == rank_class]
+    personal_rank = _escape_rank(personal_rows, lambda r: r['student_id'])
     class_rank    = _escape_rank(period_rows, lambda r: r['class_name'])
 
     # ── 이달의 시상 (선택된 기간과 무관하게 항상 '이번 달' 기준) ──
@@ -3992,33 +4061,10 @@ def escape_teacher(request):
             print(f"방탈출 기록 검색 오류: {e}", flush=True)
             clean_matches = []
 
-    # 반별 문제 미리보기: 요청 시에만 생성(캐시 활용) — 대시보드 열 때마다 전체 반을 AI로 생성하지 않도록
-    preview_class = request.GET.get('preview_class', '').strip()
-    preview_questions = None
-    preview_lessons = []
-    preview_is_fallback = False
-    preview_mode = ''
-    preview_set_id = ''
-    preview_error = None
-    if preview_class in _ESCAPE_CLASSES:
-        try:
-            preview_lessons = _escape_recent_lessons(preview_class, n=3)
-            if request.GET.get('force') == '1':
-                # 오늘 이미 캐시된(실패/폴백 포함) 문제를 지우고 강제로 다시 생성.
-                # API 순간 오류·레이트리밋 등으로 특정 반만 폴백 문제에 갇혔을 때 재배포 없이 복구하는 용도.
-                # 주의: 위에서 쓰는 날짜 변수 today를 덮어쓰면 아래 this_month 계산에서
-                # 500 에러가 나므로 다른 이름을 씀
-                # (시트에 저장된 오늘 세트도 건너뛰고 새 세트ID로 생성·기록)
-                preview_set = _escape_get_daily_set(preview_class, force=True)
-            else:
-                preview_set = _escape_get_daily_set(preview_class)
-            preview_questions = preview_set['questions']
-            preview_mode = preview_set['mode']
-            preview_set_id = preview_set['set_id']
-            preview_is_fallback = (preview_questions == _ESCAPE_FALLBACK_QUESTIONS)
-        except Exception as e:
-            print(f"방탈출 미리보기 오류: {e}")
-            preview_error = str(e)
+    # 문제 은행 미리보기: 학생이 받는 것과 같은 방식으로 무작위 3문제
+    from .escape_bank import BANK, UNITS
+    bank_sample = _escape_pick_bank() if request.GET.get('sample') == '1' else None
+    bank_units = [(u, sum(1 for q in BANK if q['unit'] == u)) for u in UNITS]
 
     return render(request, 'feedback/escape_teacher.html', {
         'hint_penalty': _ESCAPE_HINT_PENALTY_SEC,
@@ -4028,17 +4074,15 @@ def escape_teacher(request):
         'clean': clean,
         'clean_matches': clean_matches,
         'clean_msg': request.GET.get('clean_msg', ''),
-        'preview_class': preview_class,
-        'preview_questions': preview_questions,
-        'preview_lessons': preview_lessons,
-        'preview_is_fallback': preview_is_fallback,
-        'preview_mode': preview_mode,
-        'preview_set_id': preview_set_id,
-        'preview_error': preview_error,
+        'daily_limit': _ESCAPE_DAILY_LIMIT,
+        'bank_total': len(BANK),
+        'bank_units': bank_units,
+        'bank_sample': bank_sample,
+        'rank_class': rank_class,
         'period': period,
         'period_label': _ESCAPE_PERIOD_LABELS[period],
         'period_options': [('weekly', '주간'), ('monthly', '월간'), ('semester', '학기')],
-        'personal':   _escape_unpack_personal(personal_rank)[:30],
+        'personal':   _escape_unpack_personal(personal_rank)[:(100 if rank_class else 30)],
         'class_rank': _escape_unpack_class(class_rank),
         'this_month': today.strftime('%Y년 %m월'),
         'award_min_days': _ESCAPE_AWARD_MIN_DAYS,
