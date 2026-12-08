@@ -46,9 +46,23 @@ OPEN_QUESTIONS = [
     '정보 수업이 시작되기 전, 정보실에서 주로 무엇을 하나요?',
     '수업일지·지난주 돌아보기·매일방탈출에서 좋았던 점이나 바꾸고 싶은 점을 자유롭게 적어 주세요.',
 ]
+# 사후 설문에만 묻는 문항: 한 학기를 돌아보는 성장 인식·만족도 (사전 행에는 빈칸)
+POST_QUESTIONS = [
+    ('돌아보기', '이번 학기 정보 수업을 통해 정보 과목 실력이 늘었다고 느낀다.'),
+    ('돌아보기', '매일방탈출에서 틀린 문제를 보고 그 내용을 다시 확인해 본 적이 있다.'),
+    ('돌아보기', '수업일지·지난주 돌아보기·매일방탈출 같은 활동을 다른 과목에서도 해 보고 싶다.'),
+    ('돌아보기', '전반적으로 이번 학기 정보 수업에 만족한다.'),
+]
+POST_OPEN_QUESTIONS = [
+    '매일방탈출을 하기 전과 비교해, 정보실에 와서 수업 시작 전까지의 내 모습이 달라졌나요? 어떻게 달라졌는지(또는 그대로인지) 적어 주세요.',
+    '이번 학기 정보 수업에서 가장 기억에 남는 활동이나 장면은 무엇인가요? 그 이유도 함께 적어 주세요.',
+]
 HEADER = (['제출시각(KST)', '차수', '응답코드', '반']
           + [f'Q{i}' for i in range(1, len(QUESTIONS) + 1)]
-          + [f'서술{i}' for i in range(1, len(OPEN_QUESTIONS) + 1)])
+          + [f'서술{i}' for i in range(1, len(OPEN_QUESTIONS) + 1)]
+          + [f'사후Q{i}' for i in range(1, len(POST_QUESTIONS) + 1)]
+          + [f'사후서술{i}' for i in range(1, len(POST_OPEN_QUESTIONS) + 1)])
+POST_START = 4 + len(QUESTIONS) + len(OPEN_QUESTIONS)   # 사후 전용 문항이 시작하는 열(0부터)
 
 N_META = 4   # 제출시각, 차수, 응답코드, 반
 _lock = threading.Lock()
@@ -79,6 +93,7 @@ def _survey_ws():
     ws = _ws(SURVEY_SHEET, HEADER)
     if not _migrated['done']:
         _migrate_identified_rows(ws)
+        _extend_header(ws)
         _migrated['done'] = True
     return ws
 
@@ -99,6 +114,18 @@ def _migrate_identified_rows(ws):
         print(f"설문 응답 {len(new_rows) - 1}건을 응답코드 형식으로 변환함", flush=True)
     except Exception as e:
         print(f"설문 형식 변환 오류: {e}", flush=True)
+
+
+def _extend_header(ws):
+    """사후 전용 문항을 추가하기 전에 만든 시트면 1행 머리글을 새 HEADER로 늘린다(기존 응답은 그대로)."""
+    try:
+        first = ws.row_values(1)
+        if first and len(first) < len(HEADER) and first == HEADER[:len(first)]:
+            if ws.col_count < len(HEADER):
+                ws.add_cols(len(HEADER) - ws.col_count)
+            ws.update(range_name='A1', values=[HEADER])
+    except Exception as e:
+        print(f"설문 머리글 확장 오류: {e}", flush=True)
 
 
 def _setting_ws():
@@ -141,8 +168,24 @@ def survey_start(request):
         return [{'no': i, 'area': a, 'text': t,
                  'sel': (post.get(f'q{i}', '') if post else '')}
                 for i, (a, t, _r) in enumerate(QUESTIONS, 1)]
-    ctx = {'round': rnd, 'questions': qlist(), 'scale': [(str(v), lab) for v, lab in SCALE],
-           'open_questions': list(enumerate(OPEN_QUESTIONS, 1)), 'closed': rnd not in ROUNDS}
+    is_post = rnd == '사후'
+    def plist(post=None):
+        if not is_post:
+            return []
+        base = len(QUESTIONS)
+        return [{'no': base + i, 'key': f'p{i}', 'area': a, 'text': t,
+                 'sel': (post.get(f'p{i}', '') if post else '')}
+                for i, (a, t) in enumerate(POST_QUESTIONS, 1)]
+    def olist(post=None):
+        items = [{'no': i, 'key': f't{i}', 'text': q, 'val': (post.get(f't{i}', '') if post else '')}
+                 for i, q in enumerate(OPEN_QUESTIONS, 1)]
+        if is_post:
+            items += [{'no': len(OPEN_QUESTIONS) + i, 'key': f'pt{i}', 'text': q,
+                       'val': (post.get(f'pt{i}', '') if post else '')}
+                      for i, q in enumerate(POST_OPEN_QUESTIONS, 1)]
+        return items
+    ctx = {'round': rnd, 'questions': qlist(), 'post_questions': plist(), 'scale': [(str(v), lab) for v, lab in SCALE],
+           'open_items': olist(), 'closed': rnd not in ROUNDS}
     if rnd not in ROUNDS or request.method != 'POST':
         return render(request, 'feedback/survey.html', ctx)
 
@@ -150,7 +193,8 @@ def survey_start(request):
     sid, snum, sname = p.get('student_id', '').strip(), p.get('student_num', '').strip(), p.get('student_name', '').strip()
     ctx['form'] = p
     ctx['questions'] = qlist(p)
-    ctx['texts'] = [p.get(f't{i}', '') for i in range(1, len(OPEN_QUESTIONS) + 1)]
+    ctx['post_questions'] = plist(p)
+    ctx['open_items'] = olist(p)
     error = V._escape_validate(sid, snum, sname)
     class_name = V._class_from_student_id(sid) if not error else ''
     if not error and class_name not in V._ESCAPE_CLASSES:
@@ -164,7 +208,17 @@ def survey_start(request):
                 error = f'{i}번 문항에 답하지 않았어요. 모든 문항에 답해 주세요.'
                 break
             answers.append(int(v))
+    post_answers = []
+    if not error and is_post:
+        for i in range(1, len(POST_QUESTIONS) + 1):
+            v = p.get(f'p{i}', '')
+            if v not in {'1', '2', '3', '4', '5'}:
+                error = f'{len(QUESTIONS) + i}번 문항에 답하지 않았어요. 모든 문항에 답해 주세요.'
+                break
+            post_answers.append(int(v))
     texts = [p.get(f't{i}', '').strip()[:500] for i in range(1, len(OPEN_QUESTIONS) + 1)]
+    if is_post:
+        texts += post_answers + [p.get(f'pt{i}', '').strip()[:500] for i in range(1, len(POST_OPEN_QUESTIONS) + 1)]
 
     if not error:
         code = response_code(sid)
@@ -238,7 +292,25 @@ def survey_teacher(request):
         item_rows.append({'no': i + 1, 'area': area, 'text': text, 'rev': rev,
                           'pre': pre, 'post': post, 'diff': diff})
 
+    # 사후 전용 문항: 평균과 긍정 응답 비율(4·5점)
+    seen_post, post_rows = set(), []
+    pvals = [[] for _ in POST_QUESTIONS]
+    for r in rows:
+        if len(r) < 3 or r[1] != '사후' or r[2] in seen_post:
+            continue
+        seen_post.add(r[2])
+        for i in range(len(POST_QUESTIONS)):
+            try:
+                pvals[i].append(int(r[POST_START + i]))
+            except (IndexError, ValueError):
+                pass
+    for i, (area, text) in enumerate(POST_QUESTIONS):
+        vals = pvals[i]
+        post_rows.append({'no': len(QUESTIONS) + i + 1, 'text': text, 'n': len(vals),
+                          'mean': round(sum(vals) / len(vals), 2) if vals else None,
+                          'pos': round(100 * sum(v >= 4 for v in vals) / len(vals), 1) if vals else None})
+
     return render(request, 'feedback/survey_teacher.html', {
         'round': current_round(), 'rounds': ROUNDS, 'count_rows': count_rows, 'total': total,
-        'both': both, 'item_rows': item_rows,
+        'both': both, 'item_rows': item_rows, 'post_rows': post_rows,
     })

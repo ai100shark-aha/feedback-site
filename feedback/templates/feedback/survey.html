@@ -69,10 +69,26 @@
       </div></div>
       {% endfor %}
 
-      {% for no, q in open_questions %}
+      {% if post_questions %}
+      <div class="small fw-bold text-primary mt-3 mb-2">한 학기를 돌아보며 답해 주세요</div>
+      {% for q in post_questions %}
       <div class="card shadow-sm mb-2"><div class="card-body py-2">
-        <div class="small fw-bold mb-2">서술 {{ no }}. {{ q }} <span class="text-muted fw-normal">(선택)</span></div>
-        <textarea name="t{{ no }}" class="form-control form-control-sm" rows="2" maxlength="500">{% if no == 1 %}{{ form.t1|default:"" }}{% else %}{{ form.t2|default:"" }}{% endif %}</textarea>
+        <div class="area">{{ q.area }}</div>
+        <div class="small fw-bold mb-2">{{ q.no }}. {{ q.text }}</div>
+        <div class="scale">
+          {% for v, lab in scale %}
+            <input type="radio" name="{{ q.key }}" id="{{ q.key }}_{{ v }}" value="{{ v }}" required{% if q.sel == v %} checked{% endif %}>
+            <label for="{{ q.key }}_{{ v }}"><b>{{ v }}</b>{{ lab }}</label>
+          {% endfor %}
+        </div>
+      </div></div>
+      {% endfor %}
+      {% endif %}
+
+      {% for o in open_items %}
+      <div class="card shadow-sm mb-2"><div class="card-body py-2">
+        <div class="small fw-bold mb-2">서술 {{ o.no }}. {{ o.text }} <span class="text-muted fw-normal">(선택)</span></div>
+        <textarea name="{{ o.key }}" class="form-control form-control-sm" rows="2" maxlength="500">{{ o.val }}</textarea>
       </div></div>
       {% endfor %}
 
