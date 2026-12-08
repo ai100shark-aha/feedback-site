@@ -52,6 +52,17 @@
       {% endfor %}
     </tbody>
   </table>
+  <h6 class="fw-bold mt-4">사후 전용 문항 (한 학기 돌아보기)</h6>
+  <table class="table table-sm table-bordered bg-white small align-middle">
+    <thead class="table-light text-center"><tr><th>#</th><th>문항</th><th>응답 수</th><th>평균</th><th>긍정(4·5점)</th></tr></thead>
+    <tbody>
+      {% for r in post_rows %}
+      <tr><td class="text-center">{{ r.no }}</td><td>{{ r.text }}</td><td class="text-center">{{ r.n }}</td>
+        <td class="text-center">{{ r.mean|default:'-' }}</td>
+        <td class="text-center">{% if r.pos is not None %}{{ r.pos }}%{% else %}-{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
   <p class="small text-muted">역문항(4번)은 점수가 낮을수록 바람직합니다. 원자료는 스프레드시트 '설문' 탭에 이름 없이 응답코드로 저장됩니다.</p>
 </div>
 </body>
